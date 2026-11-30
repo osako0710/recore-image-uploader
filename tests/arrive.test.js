@@ -426,7 +426,7 @@ test('6) 賞味期限: 確認中は isBusy が true、確認後は false', () =>
 test('6) 賞味期限: 画面の部品（確認した・賞味期限も確認・使い方2行目・破れの選択で端末に残す）', () => {
   assert.ok(html.includes("label='確認した';action='expiry-ok'"));
   assert.ok(html.includes('賞味期限も確認'));
-  assert.ok(html.includes('<p>2. 案内が出たら開けて確認する</p>'));
+  assert.ok(html.includes('<p>2. 「開けて」と出たら開けて確認</p>'));
   assert.ok(html.includes('確認しました。次の荷物へ'));
   assert.ok(html.includes('期限の表示がなければ、そのまま進んでください'));
   // 「破れ・中身が違う」では記録を消さず、画面だけ写真に切り替える
