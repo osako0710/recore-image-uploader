@@ -457,7 +457,7 @@ async function sendPhoto(){
   p.sending=false;view.busy=false;render();updateStatus();refreshStatus();
 }
 // 確認が残っている間は、次の荷物へ進む案内を出さない
-function doneText(text,left){return left?text.replace('次の荷物へ','残りを確認してください'):text;}
+function doneText(text,left){return left?text.replace('次の荷物へ','確認に進んでください'):text;}
 function expiryDone(){
   var e=view.exp;if(!e||view.busy)return;
   pendingDone(e.client_id,'expiry');view.exp=null;setBand('ok',doneText('確認しました。次の荷物へ',pendingLoad().length));render();updateStatus();

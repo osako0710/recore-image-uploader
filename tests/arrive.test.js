@@ -457,7 +457,7 @@ test('6) arrive.html の移動先は新しいファイル', () => {
 
 test('賞味期限: 確認が残っている間は「次の荷物へ」と案内しない', () => {
   const doneText = new Function(pick('doneText') + '\nreturn doneText;')();
-  assert.equal(doneText('写真を送りました。次の荷物へ', 1), '写真を送りました。残りを確認してください');
+  assert.equal(doneText('写真を送りました。次の荷物へ', 1), '写真を送りました。確認に進んでください');
   assert.equal(doneText('写真を送りました。次の荷物へ', 0), '写真を送りました。次の荷物へ');
   // 完了した確認を端末の記録から外したあとに、残りを数える
   for (const name of ['sendPhoto', 'expiryDone']) {
