@@ -349,7 +349,7 @@ function render(){
   document.getElementById('closed-line').hidden=!(lot&&lot.status==='closed');
   var html='';
   if(counting){
-    if(view.cur.items.some(function(it){return it.expiry;}))html+='<p class="note">期限の表示がなければ、そのまま進んでください</p>';
+    if(view.cur.items.some(function(it){return it.expiry;}))html+='<p class="note">期限の入力はいりません。<br>表示がなければ、そのまま進んでください</p>';
     view.cur.items.forEach(function(it,i){
       html+='<div class="item"><div class="nm">'+esc(it.name)+'</div>'+(it.expiry?'<div class="exp">賞味期限も確認</div>':'')+'<div class="want">リスト '+esc(it.quantity)+' 個</div>';
       if(view.cur.other&&view.cur.other[it.key]){
@@ -368,7 +368,7 @@ function render(){
     });
   }else if(checking){
     view.exp.names.forEach(function(n){html+='<p class="expname">'+esc(n)+'</p>';});
-    html+='<p class="note">期限の表示がなければ、そのまま進んでください</p>';
+    html+='<p class="note">期限の入力はいりません。<br>表示がなければ、そのまま進んでください</p>';
   }
   document.getElementById('items').innerHTML=html;
   var shots=document.getElementById('shots');
