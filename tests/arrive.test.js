@@ -4,7 +4,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 
-const html = fs.readFileSync(path.join(__dirname, '..', 'zigzag_arrive_20261126_v1.html'), 'utf8');
+const html = fs.readFileSync(path.join(__dirname, '..', 'zigzag_arrive_20261201_v1.html'), 'utf8');
 
 function pick(name) {
   const isAsync = html.includes('\nasync function ' + name + '(');
@@ -102,7 +102,7 @@ test('1) flush keeps need_count / not_listed / issue as remaining confirmations'
     c4: { result: 'arrived', need_count: false },
   };
   const h = harness(
-    ['safeStorageGet', 'safeStorageSet', 'pendingLoad', 'pendingSave', 'pendingDone', 'addPending', 'removePending', 'pendingFromReply', 'dedupeQueue', 'flushQueueList', 'queueId', 'flushQueue'],
+    ['safeStorageGet', 'safeStorageSet', 'pendingLoad', 'pendingSave', 'pendingDone', 'addPending', 'removePending', 'pendingFromReply', 'pendingsFromReply', 'expiryList', 'dedupeQueue', 'flushQueueList', 'queueId', 'flushQueue'],
     `var localStorage=this.ls;var PENDING_KEY='k';var _flushing=false,_retryStep=0,_retryTimer=0,workerValid=true;
      var navigator={onLine:true};var deleted=[];
      var rows=['c1','c2','c3','c4'].map(function(c){return {qid:'arrive:'+c,action:'arrive',client_id:c};});
@@ -137,7 +137,7 @@ test('1) pendingFromReply ignores plain arrivals and other actions; add/remove d
 test('1) replayed photo upload clears the confirmation its arrival created; code is kept', async () => {
   const replies = { p1: { result: 'not_listed', need_count: false } };
   const h = harness(
-    ['safeStorageGet', 'safeStorageSet', 'pendingLoad', 'pendingSave', 'pendingDone', 'addPending', 'removePending', 'pendingFromReply', 'dedupeQueue', 'flushQueueList', 'queueId', 'flushQueue'],
+    ['safeStorageGet', 'safeStorageSet', 'pendingLoad', 'pendingSave', 'pendingDone', 'addPending', 'removePending', 'pendingFromReply', 'pendingsFromReply', 'expiryList', 'dedupeQueue', 'flushQueueList', 'queueId', 'flushQueue'],
     `var localStorage=this.ls;var PENDING_KEY='k';var _flushing=false,_retryStep=0,_retryTimer=0,workerValid=true;
      var navigator={onLine:true};var deleted=[];
      var rows=[{qid:'arrive:p1',action:'arrive',client_id:'p1',code:'PK9'},{qid:'arrive_photo!:p1',action:'arrive_photo',client_id:'p1',issue:true},
@@ -155,7 +155,7 @@ test('1) replayed photo upload clears the confirmation its arrival created; code
 
 test('1) photo_limit is not retried and clears the photo confirmation', async () => {
   const h = harness(
-    ['safeStorageGet', 'safeStorageSet', 'pendingLoad', 'pendingSave', 'pendingDone', 'addPending', 'removePending', 'pendingFromReply', 'dedupeQueue', 'flushQueueList', 'queueId', 'flushQueue', 'retryable'],
+    ['safeStorageGet', 'safeStorageSet', 'pendingLoad', 'pendingSave', 'pendingDone', 'addPending', 'removePending', 'pendingFromReply', 'pendingsFromReply', 'expiryList', 'dedupeQueue', 'flushQueueList', 'queueId', 'flushQueue', 'retryable'],
     `var localStorage=this.ls;var PENDING_KEY='k';var _flushing=false,_retryStep=0,_retryTimer=0,workerValid=true;
      var navigator={onLine:true};var deleted=[];
      var rows=[{qid:'arrive_photo!:q1',action:'arrive_photo',client_id:'q1'}];
@@ -176,7 +176,7 @@ test('1) photo_limit is not retried and clears the photo confirmation', async ()
 
 test('1) replay keeps a chosen damage report and keeps arrivals rejected with 409', async () => {
   const h = harness(
-    ['safeStorageGet', 'safeStorageSet', 'pendingLoad', 'pendingSave', 'pendingDone', 'addPending', 'removePending', 'pendingFromReply', 'dedupeQueue', 'flushQueueList', 'queueId', 'flushQueue', 'retryable'],
+    ['safeStorageGet', 'safeStorageSet', 'pendingLoad', 'pendingSave', 'pendingDone', 'addPending', 'removePending', 'pendingFromReply', 'pendingsFromReply', 'expiryList', 'dedupeQueue', 'flushQueueList', 'queueId', 'flushQueue', 'retryable'],
     `var localStorage=this.ls;var PENDING_KEY='k';var _flushing=false,_retryStep=0,_retryTimer=0,workerValid=true;
      var navigator={onLine:true};var deleted=[];var mode={v:'ok'};
      var rows=[{qid:'arrive:r1',action:'arrive',client_id:'r1',code:'PK7'}];
@@ -330,7 +330,7 @@ test('5) isBusy covers sending, counting, photo; onScanned drops reads while bus
 });
 
 test('inline scripts parse (arrive and shoot)', () => {
-  for (const file of ['zigzag_arrive_20261126_v1.html', 'zigzag_shoot_20261026_v1.html']) {
+  for (const file of ['zigzag_arrive_20261201_v1.html', 'zigzag_shoot_20261026_v1.html']) {
     const text = fs.readFileSync(path.join(__dirname, '..', file), 'utf8');
     const scripts = [...text.matchAll(/<script>([\s\S]*?)<\/script>/g)].map((m) => m[1]);
     assert.ok(scripts.length > 0, file);
@@ -355,4 +355,113 @@ test('写真の読み込み中は送れない', () => {
   assert.ok(html.includes('finally{target.loading--;}'));
   assert.ok(html.includes('!p.shots.length||p.loading||view.busy'));
   assert.ok(html.includes("else if(view.photo.loading){label='写真を読み込んでいます';action='none';enabled=false;}"));
+});
+
+test('6) 賞味期限: 結果の文言と keep', () => {
+  assert.deepEqual(f.resultView('arrived', false, ['E']), { kind: 'count', text: '開けて賞味期限を確認してください', keep: false, expiry: true });
+  assert.deepEqual(f.resultView('arrived', true, ['E']), { kind: 'count', text: '開けて、数と賞味期限を確認してください', keep: false });
+  assert.deepEqual(f.resultView('arrived', false, []), { kind: 'ok', text: 'OK 次の荷物へ', keep: true });
+  assert.deepEqual(f.resultView('arrived', false), { kind: 'ok', text: 'OK 次の荷物へ', keep: true });
+  assert.equal(f.resultView('arrived', true, []).text, '開けて数を数えてください');
+  assert.equal(f.resultView('arrived', true).text, '開けて数を数えてください');
+  assert.equal(f.resultView('issue', false, ['E']).kind, 'photo');
+  assert.equal(f.resultView('repeat', false, ['E']).keep, true);
+});
+
+test('6) 賞味期限: 送り直しの返事から残す確認（expiry・count・issue）', () => {
+  const h = harness(['pendingFromReply', 'pendingsFromReply', 'expiryList'], '', '{pendingsFromReply,pendingFromReply}')();
+  const row = { action: 'arrive', client_id: 'x', code: 'A9' };
+  const kinds = (v, r = row) => h.pendingsFromReply(r, v).map((x) => x.kind + (x.issue ? '!' : ''));
+  assert.deepEqual(h.pendingsFromReply(row, { result: 'arrived', need_count: false, expiry_names: ['E'] }), [{ kind: 'expiry', client_id: 'x', names: ['E'], code: 'A9' }]);
+  assert.deepEqual(kinds({ result: 'arrived', need_count: true, items: [{ key: 'k', name: 'a', quantity: 2, expiry: true }], expiry_names: ['a'] }), ['count']);
+  assert.deepEqual(kinds({ result: 'arrived', need_count: true, items: [], expiry_names: ['E'] }), ['expiry']);
+  assert.deepEqual(kinds({ result: 'issue', need_count: false, expiry_names: ['E'] }), ['photo!', 'expiry']);
+  assert.deepEqual(kinds({ result: 'issue', need_count: true, expiry_names: ['E'] }), ['photo!', 'expiry']);
+  assert.deepEqual(kinds({ result: 'arrived', need_count: false }), []);
+  assert.deepEqual(kinds({ result: 'arrived', need_count: false, expiry_names: [] }), []);
+  assert.deepEqual(kinds({ result: 'not_listed', expiry_names: ['E'] }), ['photo']);
+  assert.deepEqual(kinds({ result: 'arrived', expiry_names: ['E'] }, { action: 'arrive_photo', client_id: 'x' }), []);
+  // 今の関数は1件のまま
+  assert.equal(h.pendingFromReply(row, { result: 'arrived', need_count: false, expiry_names: ['E'] }), null);
+});
+
+test('6) 賞味期限: 端末の記録は二重にならず、ほかの kind を消さない', () => {
+  const h = harness(['addPending', 'removePending', 'pendingsFromReply', 'pendingFromReply', 'expiryList'], '', '{addPending,removePending,pendingsFromReply}')();
+  const row = { action: 'arrive', client_id: 'x', code: 'A9' };
+  const reply = { result: 'issue', need_count: false, expiry_names: ['E'] };
+  let l = [{ kind: 'count', client_id: 'x', items: [] }, { kind: 'photo', client_id: 'x', issue: true, code: '' }];
+  for (let i = 0; i < 2; i++) h.pendingsFromReply(row, reply).forEach((r) => { l = h.addPending(l, r); });
+  assert.deepEqual(l.map((r) => r.kind).sort(), ['count', 'expiry', 'photo']);
+  assert.equal(l.find((r) => r.kind === 'photo').issue, true);
+  assert.equal(h.removePending(l, 'x', 'expiry').length, 2);
+  l = h.addPending(l, { kind: 'expiry', client_id: 'y', names: ['F'] });
+  assert.equal(h.removePending(l, 'x', 'expiry').filter((r) => r.kind === 'expiry').length, 1);
+});
+
+test('6) 賞味期限: 送り直しの返事の記録は端末に保存される', async () => {
+  const replies = { e1: { result: 'arrived', need_count: false, expiry_names: ['E'] } };
+  const h = harness(
+    ['safeStorageGet', 'safeStorageSet', 'pendingLoad', 'pendingSave', 'pendingDone', 'addPending', 'removePending', 'pendingFromReply', 'pendingsFromReply', 'expiryList', 'dedupeQueue', 'flushQueueList', 'queueId', 'flushQueue'],
+    `var localStorage=this.ls;var PENDING_KEY='k';var _flushing=false,_retryStep=0,_retryTimer=0,workerValid=true;
+     var navigator={onLine:true};var deleted=[];
+     var rows=[{qid:'arrive:e1',action:'arrive',client_id:'e1',code:'A4'}];
+     async function queueAll(){return rows;} async function queueDelete(q){deleted.push(q);} async function queueCount(){return 0;}
+     async function request(b){return this_replies[b.client_id];}
+     function retryable(e){return !e.status;} function scheduleRetry(){} async function refreshStatus(){} async function updateStatus(){}`,
+    '{flushQueue,pendingLoad}'
+  );
+  const ctx = { ls: fakeStorage() };
+  const g = new Function('this_replies', 'return (' + h.toString().replace(/^function anonymous\(\n\) \{\n/, 'function(){') + ')')(replies);
+  const api = g.call(ctx);
+  await api.flushQueue();
+  assert.deepEqual(api.pendingLoad(), [{ kind: 'expiry', client_id: 'e1', names: ['E'], code: 'A4' }]);
+});
+
+test('6) 賞味期限: 確認中は isBusy が true、確認後は false', () => {
+  const { isBusy } = harness(['isBusy'], '', '{isBusy}')();
+  assert.equal(isBusy({ exp: { client_id: 'x', names: ['E'] } }), true);
+  assert.equal(isBusy({ exp: null }), false);
+});
+
+test('6) 賞味期限: 画面の部品（確認した・賞味期限も確認・使い方2行目・破れの選択で端末に残す）', () => {
+  assert.ok(html.includes("label='確認した';action='expiry-ok'"));
+  assert.ok(html.includes('賞味期限も確認'));
+  assert.ok(html.includes('<p>2. 「開けて」と出たら開けて確認</p>'));
+  assert.ok(html.includes('確認しました。次の荷物へ'));
+  assert.ok(html.includes('期限の入力はいりません。<br>表示がなければ、そのまま進んでください'));
+  // 「破れ・中身が違う」では記録を消さず、画面だけ写真に切り替える
+  const issue = pick('startIssue');
+  assert.ok(!/pendingDone|removePending/.test(issue));
+  assert.ok(issue.includes('view.exp=null'));
+  // 確認した では API を呼ばない
+  const done = pick('expiryDone');
+  assert.ok(!/request\(|sendOrQueue|queuePut/.test(done));
+  assert.ok(done.includes("pendingDone(e.client_id,'expiry')"));
+});
+
+test('6) 賞味期限: 再開の帯は番号付きで、数と期限の両方なら2の文言', () => {
+  assert.ok(html.includes("withCode('開けて賞味期限を確認してください',code)"));
+  assert.ok(html.includes("'開けて、数と賞味期限を確認してください':'開けて数を数えてください'"));
+});
+
+test('6) 試験用の表示に食品の荷物が足されている', () => {
+  assert.ok(html.includes("code==='A004'") && html.includes("code==='A005'"));
+  assert.ok(html.includes('ダミー食品E') && html.includes('total:7'));
+});
+
+test('6) arrive.html の移動先は新しいファイル', () => {
+  const entry = fs.readFileSync(path.join(__dirname, '..', 'arrive.html'), 'utf8');
+  assert.equal((entry.match(/zigzag_arrive_20261201_v1\.html/g) || []).length, 2);
+  assert.ok(!entry.includes('20261126'));
+});
+
+test('賞味期限: 確認が残っている間は「次の荷物へ」と案内しない', () => {
+  const doneText = new Function(pick('doneText') + '\nreturn doneText;')();
+  assert.equal(doneText('写真を送りました。次の荷物へ', 1), '写真を送りました。確認に進んでください');
+  assert.equal(doneText('写真を送りました。次の荷物へ', 0), '写真を送りました。次の荷物へ');
+  // 完了した確認を端末の記録から外したあとに、残りを数える
+  for (const name of ['sendPhoto', 'expiryDone']) {
+    const body = pick(name);
+    assert.ok(body.indexOf('pendingDone(') < body.indexOf('doneText('), name);
+  }
 });
