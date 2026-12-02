@@ -4,7 +4,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 
-const html = fs.readFileSync(path.join(__dirname, '..', 'zigzag_arrive_20261201_v1.html'), 'utf8');
+const html = fs.readFileSync(path.join(__dirname, '..', 'zigzag_arrive_20261202_v1.html'), 'utf8');
 
 function pick(name) {
   const isAsync = html.includes('\nasync function ' + name + '(');
@@ -330,7 +330,7 @@ test('5) isBusy covers sending, counting, photo; onScanned drops reads while bus
 });
 
 test('inline scripts parse (arrive and shoot)', () => {
-  for (const file of ['zigzag_arrive_20261201_v1.html', 'zigzag_shoot_20261026_v1.html']) {
+  for (const file of ['zigzag_arrive_20261202_v1.html', 'zigzag_shoot_20261026_v1.html']) {
     const text = fs.readFileSync(path.join(__dirname, '..', file), 'utf8');
     const scripts = [...text.matchAll(/<script>([\s\S]*?)<\/script>/g)].map((m) => m[1]);
     assert.ok(scripts.length > 0, file);
@@ -451,7 +451,7 @@ test('6) 試験用の表示に食品の荷物が足されている', () => {
 
 test('6) arrive.html の移動先は新しいファイル', () => {
   const entry = fs.readFileSync(path.join(__dirname, '..', 'arrive.html'), 'utf8');
-  assert.equal((entry.match(/zigzag_arrive_20261201_v1\.html/g) || []).length, 2);
+  assert.equal((entry.match(/zigzag_arrive_20261202_v1\.html/g) || []).length, 2);
   assert.ok(!entry.includes('20261126'));
 });
 
@@ -464,4 +464,59 @@ test('賞味期限: 確認が残っている間は「次の荷物へ」と案内
     const body = pick(name);
     assert.ok(body.indexOf('pendingDone(') < body.indexOf('doneText('), name);
   }
+});
+
+test('toneFor: tones per kind', () => {
+  const toneFor = new Function(pick('toneFor') + '\nreturn toneFor;')();
+  assert.deepEqual(toneFor('ok'), [{ f: 880, d: 0.12 }]);
+  assert.deepEqual(toneFor('repeat'), toneFor('ok'));
+  assert.equal(toneFor('count').length, 2);
+  assert.deepEqual(toneFor('photo'), toneFor('count'));
+  assert.deepEqual(toneFor('error'), [{ f: 220, d: 0.3 }]);
+  assert.deepEqual(toneFor('wait'), []);
+  assert.deepEqual(toneFor(''), []);
+});
+
+test('band: wait style, flash animation and reduced-motion are defined', () => {
+  assert.match(html, /\.band\.wait\{/);
+  assert.match(html, /@keyframes bandflash/);
+  assert.match(html, /\.band\.flash\{animation:bandflash/);
+  assert.match(html, /prefers-reduced-motion:reduce\)\{\.band\.flash\{animation:none/);
+});
+
+test('doArrive: shows wait band when sending starts', async () => {
+  const g = new Function('calls', 'view', `
+    var worker='W',BANDS=calls;
+    function makeUuid(){return 'u1';}
+    function setBand(k,t){calls.push([k,t]);}
+    function render(){}
+    async function doArriveSend(b){return {keep:true};}
+    ${pick('doArrive')}
+    return doArrive;`);
+  const calls = [];
+  const view = {};
+  await g(calls, view)('A1');
+  assert.deepEqual(calls[0], ['wait', '確認しています']);
+});
+
+test('paintBand: redrawing the same band keeps the flash', () => {
+  const make = () => ({ hidden: true, textContent: '', className: '', offsetWidth: 0,
+    classList: { _s: new Set(), add(c) { this._s.add(c); }, contains(c) { return this._s.has(c); } } });
+  const els = { band: make(), 'scan-band': make() };
+  for (const el of Object.values(els)) {
+    Object.defineProperty(el, 'className', {
+      get() { return [...el.classList._s].join(' '); },
+      set(v) { el.classList._s = new Set(String(v).split(' ').filter(Boolean)); },
+    });
+  }
+  const g = new Function('view', 'document', `${pick('paintBand')}\nreturn paintBand;`);
+  const view = { band: { kind: 'ok', text: 'OK 次の荷物へ' } };
+  const paintBand = g(view, { getElementById: (id) => els[id] });
+  paintBand(true);
+  assert.ok(els['scan-band'].classList.contains('flash'));
+  paintBand();
+  assert.ok(els['scan-band'].classList.contains('flash'));
+  view.band = { kind: 'repeat', text: 'この荷物は確認済みです' };
+  paintBand();
+  assert.ok(!els['scan-band'].classList.contains('flash'));
 });
