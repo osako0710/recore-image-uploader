@@ -4,7 +4,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 
-const html = fs.readFileSync(path.join(__dirname, '..', 'zigzag_arrive_20261202_v1.html'), 'utf8');
+const html = fs.readFileSync(path.join(__dirname, '..', 'zigzag_arrive_20261203_v1.html'), 'utf8');
 
 function pick(name) {
   const isAsync = html.includes('\nasync function ' + name + '(');
@@ -315,7 +315,7 @@ test('5) isBusy covers sending, counting, photo; onScanned drops reads while bus
   const calls = [];
   const mk = (viewState) => new Function('calls', 'view', `
     var _lastRead={code:'',at:0};
-    function normArrive(s){return String(s).toUpperCase();} function isBusy(v){return !!(v.busy||v.sending||(v.cur&&!v.cur.saved)||v.photo);}
+    function setBand(){} function checkCode(s){return {ok:true,code:String(s).toUpperCase()};} function isBusy(v){return !!(v.busy||v.sending||(v.cur&&!v.cur.saved)||v.photo);}
     async function doArrive(c){calls.push(c);return {keep:true};} function closeScan(){} function refreshStatus(){}
     ` + pick('onScanned') + '\nreturn {onScanned,_lastRead:function(){return _lastRead;}};')(calls, viewState);
   const busy = mk({ sending: true });
@@ -330,7 +330,7 @@ test('5) isBusy covers sending, counting, photo; onScanned drops reads while bus
 });
 
 test('inline scripts parse (arrive and shoot)', () => {
-  for (const file of ['zigzag_arrive_20261202_v1.html', 'zigzag_shoot_20261026_v1.html']) {
+  for (const file of ['zigzag_arrive_20261203_v1.html', 'zigzag_shoot_20261026_v1.html']) {
     const text = fs.readFileSync(path.join(__dirname, '..', file), 'utf8');
     const scripts = [...text.matchAll(/<script>([\s\S]*?)<\/script>/g)].map((m) => m[1]);
     assert.ok(scripts.length > 0, file);
@@ -451,7 +451,7 @@ test('6) 試験用の表示に食品の荷物が足されている', () => {
 
 test('6) arrive.html の移動先は新しいファイル', () => {
   const entry = fs.readFileSync(path.join(__dirname, '..', 'arrive.html'), 'utf8');
-  assert.equal((entry.match(/zigzag_arrive_20261202_v1\.html/g) || []).length, 2);
+  assert.equal((entry.match(/zigzag_arrive_20261203_v1\.html/g) || []).length, 2);
   assert.ok(!entry.includes('20261126'));
 });
 
@@ -519,4 +519,59 @@ test('paintBand: redrawing the same band keeps the flash', () => {
   view.band = { kind: 'repeat', text: 'この荷物は確認済みです' };
   paintBand();
   assert.ok(!els['scan-band'].classList.contains('flash'));
+});
+
+test('写真待ちから、撮らずに戻れる', () => {
+  // (a) not_listed の返事で写真待ちになり、戻るボタンが出る
+  assert.equal(f.resultView('not_listed', false).kind, 'photo');
+  assert.ok(html.includes('id="skip-photo"'));
+  assert.ok(html.includes('読み間違えたので、撮らずに戻る'));
+  assert.ok(/if\(shooting\)html\+='<button type="button" class="text-link" id="skip-photo"'\+\(\(view\.busy\|\|view\.photo\.sending\)\?' disabled':''\)/.test(html));
+  assert.ok(html.includes("event.target.closest('#skip-photo')"));
+  // (b)(c) 押すと端末の写真待ちが消え、主ボタンが「ラベルを読む」に戻る。読み込み直しても「確認に進む」は出ない
+  const h = harness(
+    ['safeStorageGet', 'safeStorageSet', 'pendingLoad', 'pendingSave', 'pendingDone', 'removePending', 'doneText', 'skipPhoto'],
+    `var localStorage=this.ls;var PENDING_KEY='k';var bands=[],renders=0,updates=0;
+     var view={photo:{client_id:'p1',shots:[],sending:false},busy:false};
+     function setBand(k,t){bands.push(t);} function render(){renders++;} function updateStatus(){updates++;}`,
+    '{skipPhoto,pendingLoad,pendingSave,view,bands,get renders(){return renders;},get updates(){return updates;}}'
+  );
+  const api = h.call({ ls: fakeStorage() });
+  api.pendingSave([{ kind: 'photo', client_id: 'p1' }]);
+  api.view.busy = true;
+  api.skipPhoto();
+  assert.ok(api.view.photo, 'busy のときは何もしない');
+  assert.equal(api.pendingLoad().length, 1);
+  api.view.busy = false;
+  api.skipPhoto();
+  assert.equal(api.view.photo, null);
+  assert.deepEqual(api.pendingLoad(), []);
+  assert.deepEqual(api.bands, ['撮らずに戻りました。次の荷物へ']);
+  assert.equal(api.renders, 1);
+  assert.equal(api.updates, 1);
+  // 端末の控えが空なら、主ボタンは「ラベルを読む」のまま。「確認に進む」は控えがあるときだけ
+  assert.ok(html.includes("var shooting=!!view.photo;"));
+  assert.ok(html.includes("var label='ラベルを読む'"));
+  assert.ok(/else if\(pendingLoad\(\)\.length\)\{\s*label='確認に進む（'/.test(html));
+});
+
+test('checkCode: 番号入力とカメラの判定', () => {
+  const { checkCode } = new Function(pick('checkCode') + '\nreturn {checkCode};')();
+  const man = (v) => checkCode(v, 'manual');
+  const cam = (v) => checkCode(v, 'camera');
+  assert.deepEqual(man('bu-01111879'), { ok: true, code: 'BU-01111879' });
+  assert.deepEqual(man(' ＰＫＧ－01297182'.replace('－', '-')), { ok: true, code: 'PKG-01297182' });
+  assert.deepEqual(man('BU01111879'), { ok: true, code: 'BU-01111879' });
+  assert.match(man('01113009').message, /BU- か PKG-/);
+  assert.equal(man('01113009').ok, false);
+  assert.match(man('BU-0111879').message, /数字は8桁/);
+  assert.match(man('PKG-011118790').message, /数字は8桁/);
+  assert.deepEqual(man('RT-00006686'), { ok: true, code: 'RT-00006686' });
+  assert.equal(man('').ok, false);
+  assert.deepEqual(cam('https://example.com/x'), { ok: false, message: 'ラベルではないコードです。荷物のラベルを読んでください' });
+  assert.equal(cam('HTTP://X.JP/' + 'a'.repeat(100)).ok, false);
+  assert.match(cam('HTTP://X.JP/' + 'a'.repeat(100)).message, /ラベルではない/);
+  assert.match(cam('BU-0111879').message, /読み取りがずれました/);
+  assert.deepEqual(cam('PKG-01297182'), { ok: true, code: 'PKG-01297182' });
+  assert.ok(html.includes("checkCode(raw,'camera')") && html.includes("checkCode(input.value,'manual')"));
 });
