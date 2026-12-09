@@ -4,7 +4,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 
-const html = fs.readFileSync(path.join(__dirname, '..', 'zigzag_arrive_20261203_v1.html'), 'utf8');
+const html = fs.readFileSync(path.join(__dirname, '..', 'zigzag_arrive_20261209_v1.html'), 'utf8');
 
 function pick(name) {
   const isAsync = html.includes('\nasync function ' + name + '(');
@@ -330,7 +330,7 @@ test('5) isBusy covers sending, counting, photo; onScanned drops reads while bus
 });
 
 test('inline scripts parse (arrive and shoot)', () => {
-  for (const file of ['zigzag_arrive_20261203_v1.html', 'zigzag_shoot_20261026_v1.html']) {
+  for (const file of ['zigzag_arrive_20261209_v1.html', 'zigzag_shoot_20261026_v1.html']) {
     const text = fs.readFileSync(path.join(__dirname, '..', file), 'utf8');
     const scripts = [...text.matchAll(/<script>([\s\S]*?)<\/script>/g)].map((m) => m[1]);
     assert.ok(scripts.length > 0, file);
@@ -451,7 +451,7 @@ test('6) 試験用の表示に食品の荷物が足されている', () => {
 
 test('6) arrive.html の移動先は新しいファイル', () => {
   const entry = fs.readFileSync(path.join(__dirname, '..', 'arrive.html'), 'utf8');
-  assert.equal((entry.match(/zigzag_arrive_20261203_v1\.html/g) || []).length, 2);
+  assert.equal((entry.match(/zigzag_arrive_20261209_v1\.html/g) || []).length, 2);
   assert.ok(!entry.includes('20261126'));
 });
 
@@ -574,4 +574,51 @@ test('checkCode: 番号入力とカメラの判定', () => {
   assert.match(cam('BU-0111879').message, /読み取りがずれました/);
   assert.deepEqual(cam('PKG-01297182'), { ok: true, code: 'PKG-01297182' });
   assert.ok(html.includes("checkCode(raw,'camera')") && html.includes("checkCode(input.value,'manual')"));
+});
+
+function foundHarness(reply) {
+  return new Function('reply', `
+    var view={band:null,cur:null,exp:null,photo:null,arrived:0,total:9};var signals=[];
+    function setBand(kind,text){view.band=text?{kind:kind,text:text}:null;}
+    async function sendOrQueue(){return reply;}
+    function pendingLoad(){return [];} function pendingSave(){} function addPending(l){return l;}
+    function pendingFromReply(){return null;} function pendingsFromReply(){return [];}
+    function signalResult(k){signals.push(k);} function render(){} function updateStatus(){}
+    function withCode(t){return t;} var BAD_URL='x';
+    ` + ['expiryList', 'resultView', 'doArriveSend'].map(pick).join('\n') + '\nreturn {doArriveSend,view,signals};')(reply);
+}
+
+test('7) 探している荷物: 数量1は found の帯・分けて置く・読み取りを閉じる', async () => {
+  const h = foundHarness({ client_id: 'c', result: 'arrived', need_count: false, found: true });
+  const r = await h.doArriveSend({ client_id: 'c', code: 'A006' });
+  assert.deepEqual(h.view.band, { kind: 'found', text: '探していた荷物です。分けて置いてください' });
+  assert.equal(r.keep, false);
+  assert.deepEqual(h.signals, ['found']);
+  const plain = foundHarness({ client_id: 'c', result: 'arrived', need_count: false });
+  assert.equal((await plain.doArriveSend({ client_id: 'c', code: 'A1' })).keep, true);
+  assert.equal(plain.view.band.kind, 'ok');
+});
+
+test('7) 探している荷物: 数の確認・2回目も帯は found で、数える流れは残る', async () => {
+  const items = [{ key: 'k', name: 'a', quantity: 2 }];
+  const h = foundHarness({ client_id: 'c', result: 'arrived', need_count: true, items, found: true });
+  const r = await h.doArriveSend({ client_id: 'c', code: 'A' });
+  assert.deepEqual(h.view.band, { kind: 'found', text: '探していた荷物です。開けて数を数えてください' });
+  assert.deepEqual(h.view.cur.items, items);
+  assert.equal(r.keep, false);
+  const rep = foundHarness({ client_id: 'c', result: 'repeat', need_count: false, found: true });
+  await rep.doArriveSend({ client_id: 'c', code: 'A' });
+  assert.deepEqual(rep.view.band, { kind: 'found', text: '探していた荷物です。この荷物は確認済みです' });
+  const exp = foundHarness({ client_id: 'c', result: 'arrived', need_count: false, expiry_names: ['E'], found: true });
+  await exp.doArriveSend({ client_id: 'c', code: 'A' });
+  assert.equal(exp.view.band.text, '探していた荷物です。開けて賞味期限を確認してください');
+  assert.ok(exp.view.exp);
+});
+
+test('7) found: 音は3回、振動と試験用の A006', () => {
+  const toneFor = new Function(pick('toneFor') + '\nreturn toneFor;')();
+  assert.deepEqual(toneFor('found'), [{ f: 880, d: 0.25 }, { f: 880, d: 0.25 }, { f: 880, d: 0.25 }]);
+  assert.ok(html.includes('[200,100,200,100,200]'));
+  assert.ok(html.includes("code==='A006'"));
+  assert.ok(html.includes('.band.found'));
 });
