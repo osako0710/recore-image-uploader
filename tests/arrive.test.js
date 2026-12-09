@@ -4,7 +4,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 
-const html = fs.readFileSync(path.join(__dirname, '..', 'zigzag_arrive_20261203_v1.html'), 'utf8');
+const html = fs.readFileSync(path.join(__dirname, '..', 'zigzag_arrive_20261209_v1.html'), 'utf8');
 
 function pick(name) {
   const isAsync = html.includes('\nasync function ' + name + '(');
@@ -330,7 +330,7 @@ test('5) isBusy covers sending, counting, photo; onScanned drops reads while bus
 });
 
 test('inline scripts parse (arrive and shoot)', () => {
-  for (const file of ['zigzag_arrive_20261203_v1.html', 'zigzag_shoot_20261026_v1.html']) {
+  for (const file of ['zigzag_arrive_20261209_v1.html', 'zigzag_shoot_20261026_v1.html']) {
     const text = fs.readFileSync(path.join(__dirname, '..', file), 'utf8');
     const scripts = [...text.matchAll(/<script>([\s\S]*?)<\/script>/g)].map((m) => m[1]);
     assert.ok(scripts.length > 0, file);
@@ -451,7 +451,7 @@ test('6) 試験用の表示に食品の荷物が足されている', () => {
 
 test('6) arrive.html の移動先は新しいファイル', () => {
   const entry = fs.readFileSync(path.join(__dirname, '..', 'arrive.html'), 'utf8');
-  assert.equal((entry.match(/zigzag_arrive_20261203_v1\.html/g) || []).length, 2);
+  assert.equal((entry.match(/zigzag_arrive_20261209_v1\.html/g) || []).length, 2);
   assert.ok(!entry.includes('20261126'));
 });
 
@@ -574,4 +574,141 @@ test('checkCode: 番号入力とカメラの判定', () => {
   assert.match(cam('BU-0111879').message, /読み取りがずれました/);
   assert.deepEqual(cam('PKG-01297182'), { ok: true, code: 'PKG-01297182' });
   assert.ok(html.includes("checkCode(raw,'camera')") && html.includes("checkCode(input.value,'manual')"));
+});
+
+function foundHarness(reply) {
+  return new Function('reply', `
+    var view={band:null,cur:null,exp:null,photo:null,arrived:0,total:9};var signals=[];
+    function setBand(kind,text){view.band=text?{kind:kind,text:text}:null;}
+    async function sendOrQueue(){return reply;}
+    function pendingLoad(){return [];} function pendingSave(){} function addPending(l){return l;}
+    function pendingFromReply(){return null;} function pendingsFromReply(){return [];}
+    function signalResult(k){signals.push(k);} function render(){} function updateStatus(){}
+    function withCode(t){return t;} var BAD_URL='x';
+    ` + ['expiryList', 'resultView', 'doArriveSend'].map(pick).join('\n') + '\nreturn {doArriveSend,view,signals};')(reply);
+}
+
+test('7) 探している荷物: 数量1は found の帯・分けて置く・読み取りを閉じる', async () => {
+  const h = foundHarness({ client_id: 'c', result: 'arrived', need_count: false, found: true });
+  const r = await h.doArriveSend({ client_id: 'c', code: 'A006' });
+  assert.deepEqual(h.view.band, { kind: 'found', text: '探していた荷物です。分けて置いてください' });
+  assert.equal(r.keep, false);
+  assert.deepEqual(h.signals, ['found']);
+  const plain = foundHarness({ client_id: 'c', result: 'arrived', need_count: false });
+  assert.equal((await plain.doArriveSend({ client_id: 'c', code: 'A1' })).keep, true);
+  assert.equal(plain.view.band.kind, 'ok');
+});
+
+test('7) 探している荷物: 数の確認・2回目も帯は found で、数える流れは残る', async () => {
+  const items = [{ key: 'k', name: 'a', quantity: 2 }];
+  const h = foundHarness({ client_id: 'c', result: 'arrived', need_count: true, items, found: true });
+  const r = await h.doArriveSend({ client_id: 'c', code: 'A' });
+  assert.deepEqual(h.view.band, { kind: 'found', text: '探していた荷物です。開けて数を数えてください' });
+  assert.deepEqual(h.view.cur.items, items);
+  assert.equal(r.keep, false);
+  const rep = foundHarness({ client_id: 'c', result: 'repeat', need_count: false, found: true });
+  await rep.doArriveSend({ client_id: 'c', code: 'A' });
+  assert.deepEqual(rep.view.band, { kind: 'found', text: '探していた荷物です。この荷物は確認済みです' });
+  const exp = foundHarness({ client_id: 'c', result: 'arrived', need_count: false, expiry_names: ['E'], found: true });
+  await exp.doArriveSend({ client_id: 'c', code: 'A' });
+  assert.equal(exp.view.band.text, '探していた荷物です。開けて賞味期限を確認してください');
+  assert.ok(exp.view.exp);
+});
+
+test('7) found: 音は3回、振動と試験用の A006', () => {
+  const toneFor = new Function(pick('toneFor') + '\nreturn toneFor;')();
+  assert.deepEqual(toneFor('found'), [{ f: 880, d: 0.25 }, { f: 880, d: 0.25 }, { f: 880, d: 0.25 }]);
+  assert.ok(html.includes('[200,100,200,100,200]'));
+  assert.ok(html.includes("code==='A006'"));
+  assert.ok(html.includes('.band.found'));
+});
+
+function foundFlow(reply, extra) {
+  const make = new Function('reply', 'ls', 'extra', `
+    var localStorage=ls;var PENDING_KEY='k';var worker='w';var BAD_URL='x';
+    var view={band:null,cur:null,exp:null,photo:null,found:null,arrived:0,total:9,busy:false,sending:false};var signals=[];
+    function setBand(kind,text){view.band=text?{kind:kind,text:text}:null;}
+    async function sendOrQueue(b){if(b.action==='arrive')return reply;return {ok:true};}
+    function signalResult(k){signals.push(k);} var closed=0;function closeScan(){closed++;} function render(){} async function updateStatus(){} async function refreshStatus(){}
+    var _flushing=false,_retryStep=0,_retryTimer=0,workerValid=true;var navigator={onLine:true};
+    var rows=extra&&extra.rows||[];
+    async function queueAll(){return rows;} async function queueDelete(){} async function queueCount(){return 0;}
+    async function request(b){return reply;} function retryable(e){return !e.status;} function scheduleRetry(){}
+    ` + ['safeStorageGet', 'safeStorageSet', 'pendingLoad', 'pendingSave', 'pendingDone', 'addPending', 'removePending', 'pendingFromReply',
+      'pendingsFromReply', 'expiryList', 'resultView', 'withCode', 'allCounted', 'doneText', 'isBusy', 'enterFound', 'foundDone', 'expiryDone',
+      'saveCount', 'resumePending', 'doArriveSend', 'dedupeQueue', 'flushQueueList', 'queueId', 'flushQueue'].map(pick).join('\n') +
+    '\nreturn {view,signals,pendingLoad,pendingSave,doArriveSend,saveCount,expiryDone,foundDone,resumePending,flushQueue,isBusy,closedCount:function(){return closed;}};');
+  return make(reply, fakeStorage(), extra);
+}
+const kinds = (h) => h.pendingLoad().map((r) => r.kind);
+
+test('8) 探している荷物: 数量1は view.found と found の確認待ち、押すと消える', async () => {
+  const h = foundFlow({ client_id: 'c', result: 'arrived', need_count: false, found: true });
+  const r = await h.doArriveSend({ action: 'arrive', client_id: 'c', code: 'A6' });
+  assert.equal(r.keep, false);
+  assert.deepEqual(h.view.found, { client_id: 'c', code: 'A6' });
+  assert.deepEqual(h.pendingLoad(), [{ kind: 'found', client_id: 'c', code: 'A6' }]);
+  assert.equal(h.isBusy(h.view), true);
+  h.foundDone();
+  assert.equal(h.view.found, null);
+  assert.deepEqual(h.pendingLoad(), []);
+  assert.deepEqual(h.view.band, { kind: 'ok', text: '確認しました。次の荷物へ' });
+});
+
+test('8) 探している荷物: 数の保存後に found の帯と分けて置く確認へ入る', async () => {
+  const items = [{ key: 'k', name: 'a', quantity: 2 }];
+  const h = foundFlow({ client_id: 'c', result: 'arrived', need_count: true, items, found: true });
+  await h.doArriveSend({ action: 'arrive', client_id: 'c', code: 'A2' });
+  assert.deepEqual(kinds(h), ['count', 'found']);
+  assert.equal(h.view.found, null);
+  h.view.cur.counts.k = 2;
+  await h.saveCount();
+  assert.deepEqual(kinds(h), ['found']);
+  assert.deepEqual(h.view.found, { client_id: 'c', code: 'A2' });
+  assert.equal(h.view.band.kind, 'found');
+  assert.equal(h.view.band.text, '番号 A2 の荷物です。探していた荷物です。分けて置いてください');
+  assert.equal(h.signals[h.signals.length - 1], 'found');
+});
+
+test('8) 探している荷物: 賞味期限の確認後に found へ入る', async () => {
+  const h = foundFlow({ client_id: 'c', result: 'arrived', need_count: false, expiry_names: ['E'], found: true });
+  await h.doArriveSend({ action: 'arrive', client_id: 'c', code: 'A4' });
+  assert.deepEqual(kinds(h), ['expiry', 'found']);
+  assert.ok(h.view.exp);
+  assert.equal(h.view.found, null);
+  h.expiryDone();
+  assert.deepEqual(kinds(h), ['found']);
+  assert.equal(h.view.found.client_id, 'c');
+  assert.equal(h.view.band.kind, 'found');
+});
+
+test('8) 探している荷物: 送信待ちが後で found を受けたら確認待ちに残り、画面が空いていれば進む', async () => {
+  const rows = [{ qid: 'arrive:c', action: 'arrive', client_id: 'c', code: 'A6' }];
+  const h = foundFlow({ result: 'arrived', need_count: false, found: true }, { rows });
+  await h.flushQueue();
+  assert.deepEqual(h.pendingLoad(), [{ kind: 'found', client_id: 'c', code: 'A6' }]);
+  assert.deepEqual(h.view.found, { client_id: 'c', code: 'A6' });
+  assert.deepEqual(h.signals, ['found']);
+  // 読み取り画面を閉じて「分けて置いた」を押せるようにする
+  assert.equal(h.closedCount(), 1);
+  // 画面が使用中なら保存だけ
+  const busy = foundFlow({ result: 'arrived', need_count: false, found: true }, { rows });
+  busy.view.sending = true;
+  await busy.flushQueue();
+  assert.deepEqual(kinds(busy), ['found']);
+  assert.equal(busy.view.found, null);
+  assert.deepEqual(busy.signals, []);
+  assert.equal(busy.closedCount(), 0);
+});
+
+test('8) 探している荷物: 読み込み直し後は resume で found に入る。表示と操作の部品がある', () => {
+  const h = foundFlow({});
+  h.view.band = null;
+  h.pendingSave([{ kind: 'found', client_id: 'c', code: 'A6' }]);
+  h.resumePending();
+  assert.deepEqual(h.view.found, { client_id: 'c', code: 'A6' });
+  assert.equal(h.view.band.kind, 'found');
+  assert.deepEqual(h.signals, ['found']);
+  assert.ok(html.includes("label='分けて置いた';action='found-ok'"));
+  assert.ok(html.includes("a==='found-ok')foundDone()"));
 });
