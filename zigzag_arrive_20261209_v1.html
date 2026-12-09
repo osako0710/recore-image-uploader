@@ -105,7 +105,7 @@ var worker=params.get('w')||'';
 var mock=isMockMode(location.search);
 var workerValid=mock||/^[A-Za-z0-9]{8}$/.test(worker);
 var BAD_URL='この URL は使えません。担当者に連絡してください';
-var view={lot:null,total:0,arrived:0,loaded:false,band:null,cur:null,exp:null,photo:null,last:null,busy:false,sending:false};
+var view={lot:null,total:0,arrived:0,loaded:false,band:null,cur:null,exp:null,photo:null,last:null,found:null,busy:false,sending:false};
 var PENDING_KEY=mock?'zigzag_arrive_confirm_mock':'zigzag_arrive_confirm';
 var _retryTimer=0,_retryStep=0;
 var _mockArrived={};
@@ -160,7 +160,7 @@ function allCounted(items,counts){
 // 数の増減（0〜999の整数）
 function stepCount(n,d){n=Math.floor(Number(n)||0)+Math.floor(Number(d)||0);return Math.max(0,Math.min(999,n));}
 // 処理中の印。送信中・数える画面・写真の画面が出ているあいだは次の読み取りを受け付けない
-function isBusy(v){return !!(v.busy||v.sending||(v.cur&&!v.cur.saved)||v.exp||v.photo);}
+function isBusy(v){return !!(v.busy||v.sending||(v.cur&&!v.cur.saved)||v.exp||v.photo||v.found);}
 // 再送の間隔（5秒→15秒→30秒→60秒が上限）
 function retryDelay(step){var steps=[5000,15000,30000,60000];return steps[Math.max(0,Math.min(Math.floor(Number(step)||0),steps.length-1))];}
 // 送り直した答えが確認を求めているとき、残っている確認の記録を返す
@@ -182,6 +182,8 @@ function pendingsFromReply(row,value){
     var counted=value.result==='arrived'&&value.need_count&&Array.isArray(value.items)&&value.items.length;
     if((value.result==='arrived'&&!counted)||value.result==='issue')out.push({kind:'expiry',client_id:row.client_id,names:names,code:row.code||''});
   }
+  // 探している荷物は、ほかの確認が終わったあとに「分けて置く」確認を残す
+  if(row&&row.action==='arrive'&&value&&value.found===true&&(value.result==='arrived'||value.result==='issue'||value.result==='repeat'))out.push({kind:'found',client_id:row.client_id,code:row.code||''});
   return out;
 }
 // 確認を再開するとき、どの荷物かを番号で示す
@@ -282,13 +284,13 @@ function scheduleRetry(){
 }
 async function flushQueue(){
   if(_flushing||navigator.onLine===false||!workerValid)return;
-  _flushing=true;var failed=false;
+  _flushing=true;var failed=false,foundSaved=false;
   try{
     var rows=await queueAll();
     var rest=await flushQueueList(rows,async function(row){
       var body=Object.assign({},row);delete body.qid;
       try{
-        var value=await request(body);pendingsFromReply(row,value).forEach(function(rec){pendingSave(addPending(pendingLoad(),rec));});
+        var value=await request(body);pendingsFromReply(row,value).forEach(function(rec){pendingSave(addPending(pendingLoad(),rec));if(rec.kind==='found')foundSaved=true;});
         // 送信待ちだった数・写真を送れたら、残っている確認を消す
         if(row.action==='arrive_count')pendingDone(row.client_id,'count');
         if(row.action==='arrive_photo')pendingDone(row.client_id,'photo');
@@ -305,6 +307,8 @@ async function flushQueue(){
       await queueDelete(row.qid);
     });
     failed=rest.length>0;
+    // 画面が空いているときは、探している荷物の確認へそのまま進む
+    if(foundSaved&&!isBusy(view))resumePending();
   }catch(error){failed=true;}finally{
     _flushing=false;
     if(!failed)_retryStep=0;
@@ -395,6 +399,8 @@ function render(){
     else{label='写真を送る（'+n+'枚）';action='send-photo';enabled=!view.busy;}
   }else if(checking){
     label='確認した';action='expiry-ok';enabled=!view.busy;
+  }else if(view.found){
+    label='分けて置いた';action='found-ok';enabled=!view.busy;
   }else if(pendingLoad().length){
     label='確認に進む（'+pendingLoad().length+'件）';action='resume';enabled=workerValid&&!view.sending;
   }
@@ -446,7 +452,7 @@ function render(){
 async function doArrive(code){
   var body={action:'arrive',w:worker,client_id:makeUuid(),code:code};
   view.last={client_id:body.client_id,code:code};
-  view.cur=null;view.exp=null;view.photo=null;view.sending=true;setBand('wait','確認しています');render();
+  view.cur=null;view.exp=null;view.photo=null;view.found=null;view.sending=true;setBand('wait','確認しています');render();
   try{return await doArriveSend(body);}finally{view.sending=false;render();}
 }
 async function doArriveSend(body){
@@ -467,10 +473,11 @@ async function doArriveSend(body){
   setBand(found?'found':rv.kind,found?FOUND+(rv.kind==='ok'?'分けて置いてください':rv.text):rv.text);
   // 数える・賞味期限を確認する・写真を撮る確認は、閉じたり読み込み直したりしても残るよう先に保存する
   var follow=pendingFromReply(body,value);if(follow)pendingSave(addPending(pendingLoad(),follow));
-  pendingsFromReply(body,value).forEach(function(rec){if(rec.kind==='expiry')pendingSave(addPending(pendingLoad(),rec));});
+  pendingsFromReply(body,value).forEach(function(rec){if(rec.kind==='expiry'||rec.kind==='found')pendingSave(addPending(pendingLoad(),rec));});
   if(rv.expiry)view.exp={client_id:body.client_id,names:names};
   else if(rv.kind==='count'&&hasItems)view.cur={client_id:body.client_id,items:value.items,counts:{},saved:false};
-  else if(rv.kind==='count'){setBand(found?'found':'ok',found?FOUND+'分けて置いてください':'OK 次の荷物へ');rv={keep:true};}
+  else if(rv.kind==='count'){setBand(found?'found':'ok',found?FOUND+'分けて置いてください':'OK 次の荷物へ');rv={keep:true};if(found)view.found={client_id:body.client_id,code:body.code||''};}
+  else if(found&&rv.kind!=='photo')view.found={client_id:body.client_id,code:body.code||''};
   if(rv.kind==='photo')view.photo={client_id:body.client_id,issue:value.result==='issue',shots:[]};
   signalResult(view.band?view.band.kind:rv.kind);
   if(found)rv={keep:false};
@@ -495,7 +502,7 @@ async function saveCount(){
   var cur=view.cur;if(!cur||view.busy||!allCounted(cur.items,cur.counts))return;
   view.busy=true;render();
   var body={action:'arrive_count',w:worker,client_id:cur.client_id,counts:cur.items.map(function(it){return {key:it.key,n:cur.counts[it.key]};})};
-  try{await sendOrQueue(body);pendingDone(cur.client_id,'count');cur.saved=true;view.cur=null;setBand('ok',doneText('数を保存しました。次の荷物へ',pendingLoad().length));}
+  try{await sendOrQueue(body);pendingDone(cur.client_id,'count');cur.saved=true;view.cur=null;if(!enterFound(cur.client_id))setBand('ok',doneText('数を保存しました。次の荷物へ',pendingLoad().length));}
   catch(error){setBand('error',error.status===403?BAD_URL:'保存できませんでした。もう一度押してください');}
   view.busy=false;render();updateStatus();refreshStatus();
 }
@@ -529,9 +536,23 @@ function skipPhoto(){
 }
 // 確認が残っている間は、次の荷物へ進む案内を出さない
 function doneText(text,left){return left?text.replace('次の荷物へ','確認に進んでください'):text;}
+// 同じ荷物の確認がほかに残っていなければ、探している荷物の確認（分けて置く）に入る
+function enterFound(clientId){
+  var list=pendingLoad(),rec=list.find(function(x){return x&&x.client_id===clientId&&x.kind==='found';});
+  if(!rec||list.some(function(x){return x&&x.client_id===clientId&&x.kind!=='found';}))return false;
+  view.found={client_id:clientId,code:rec.code||''};
+  setBand('found',withCode('探していた荷物です。分けて置いてください',rec.code||''));signalResult('found');
+  return true;
+}
+function foundDone(){
+  var fd=view.found;if(!fd||view.busy)return;
+  pendingDone(fd.client_id,'found');view.found=null;setBand('ok',doneText('確認しました。次の荷物へ',pendingLoad().length));render();updateStatus();
+}
 function expiryDone(){
   var e=view.exp;if(!e||view.busy)return;
-  pendingDone(e.client_id,'expiry');view.exp=null;setBand('ok',doneText('確認しました。次の荷物へ',pendingLoad().length));render();updateStatus();
+  pendingDone(e.client_id,'expiry');view.exp=null;
+  if(!enterFound(e.client_id))setBand('ok',doneText('確認しました。次の荷物へ',pendingLoad().length));
+  render();updateStatus();
 }
 function resumePending(){
   if(isBusy(view))return;
@@ -539,6 +560,7 @@ function resumePending(){
   var code=rec.code||'';
   view.last={client_id:rec.client_id,code:code};
   if(rec.kind==='expiry'){view.exp={client_id:rec.client_id,names:rec.names||[]};setBand('count',withCode('開けて賞味期限を確認してください',code));}
+  else if(rec.kind==='found'){view.found={client_id:rec.client_id,code:code};setBand('found',withCode('探していた荷物です。分けて置いてください',code));signalResult('found');}
   else if(rec.kind==='count'){view.cur={client_id:rec.client_id,items:rec.items,counts:{},saved:false};setBand('count',withCode((rec.items||[]).some(function(it){return it.expiry;})?'開けて、数と賞味期限を確認してください':'開けて数を数えてください',code));}
   else{view.photo={client_id:rec.client_id,issue:!!rec.issue,shots:[]};setBand('photo',withCode(rec.issue?'要確認です。写真を撮ってください':'リストにありません。写真を撮ってください',code));}
   render();
@@ -680,6 +702,7 @@ document.getElementById('primary').addEventListener('click',function(){
   else if(a==='send-photo')sendPhoto();
   else if(a==='resume')resumePending();
   else if(a==='expiry-ok')expiryDone();
+  else if(a==='found-ok')foundDone();
 });
 document.getElementById('items').addEventListener('click',function(event){
   if(event.target.closest('#skip-photo')){skipPhoto();return;}
