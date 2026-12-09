@@ -308,7 +308,7 @@ async function flushQueue(){
     });
     failed=rest.length>0;
     // 画面が空いているときは、探している荷物の確認へそのまま進む
-    if(foundSaved&&!isBusy(view))resumePending();
+    if(foundSaved&&!isBusy(view)){closeScan();resumePending();}
   }catch(error){failed=true;}finally{
     _flushing=false;
     if(!failed)_retryStep=0;

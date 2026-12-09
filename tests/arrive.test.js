@@ -629,7 +629,7 @@ function foundFlow(reply, extra) {
     var view={band:null,cur:null,exp:null,photo:null,found:null,arrived:0,total:9,busy:false,sending:false};var signals=[];
     function setBand(kind,text){view.band=text?{kind:kind,text:text}:null;}
     async function sendOrQueue(b){if(b.action==='arrive')return reply;return {ok:true};}
-    function signalResult(k){signals.push(k);} function render(){} async function updateStatus(){} async function refreshStatus(){}
+    function signalResult(k){signals.push(k);} var closed=0;function closeScan(){closed++;} function render(){} async function updateStatus(){} async function refreshStatus(){}
     var _flushing=false,_retryStep=0,_retryTimer=0,workerValid=true;var navigator={onLine:true};
     var rows=extra&&extra.rows||[];
     async function queueAll(){return rows;} async function queueDelete(){} async function queueCount(){return 0;}
@@ -637,7 +637,7 @@ function foundFlow(reply, extra) {
     ` + ['safeStorageGet', 'safeStorageSet', 'pendingLoad', 'pendingSave', 'pendingDone', 'addPending', 'removePending', 'pendingFromReply',
       'pendingsFromReply', 'expiryList', 'resultView', 'withCode', 'allCounted', 'doneText', 'isBusy', 'enterFound', 'foundDone', 'expiryDone',
       'saveCount', 'resumePending', 'doArriveSend', 'dedupeQueue', 'flushQueueList', 'queueId', 'flushQueue'].map(pick).join('\n') +
-    '\nreturn {view,signals,pendingLoad,pendingSave,doArriveSend,saveCount,expiryDone,foundDone,resumePending,flushQueue,isBusy};');
+    '\nreturn {view,signals,pendingLoad,pendingSave,doArriveSend,saveCount,expiryDone,foundDone,resumePending,flushQueue,isBusy,closedCount:function(){return closed;}};');
   return make(reply, fakeStorage(), extra);
 }
 const kinds = (h) => h.pendingLoad().map((r) => r.kind);
@@ -689,6 +689,8 @@ test('8) 探している荷物: 送信待ちが後で found を受けたら確�
   assert.deepEqual(h.pendingLoad(), [{ kind: 'found', client_id: 'c', code: 'A6' }]);
   assert.deepEqual(h.view.found, { client_id: 'c', code: 'A6' });
   assert.deepEqual(h.signals, ['found']);
+  // 読み取り画面を閉じて「分けて置いた」を押せるようにする
+  assert.equal(h.closedCount(), 1);
   // 画面が使用中なら保存だけ
   const busy = foundFlow({ result: 'arrived', need_count: false, found: true }, { rows });
   busy.view.sending = true;
@@ -696,6 +698,7 @@ test('8) 探している荷物: 送信待ちが後で found を受けたら確�
   assert.deepEqual(kinds(busy), ['found']);
   assert.equal(busy.view.found, null);
   assert.deepEqual(busy.signals, []);
+  assert.equal(busy.closedCount(), 0);
 });
 
 test('8) 探している荷物: 読み込み直し後は resume で found に入る。表示と操作の部品がある', () => {
